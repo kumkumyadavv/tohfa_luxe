@@ -85,7 +85,7 @@ async function seedStorage(path, bytes = new Uint8Array([1]), contentType = "ima
   });
 }
 
-test("products are public only when active; staff can read and write all statuses", async () => {
+test("products are public only when active; client writes are denied for every role", async () => {
   await seedFirestore([
     ["products/active-product", { status: "active" }],
     ["products/draft-product", { status: "draft" }],
@@ -104,7 +104,31 @@ test("products are public only when active; staff can read and write all statuse
 
   const staffDb = user("staff-1", "staff").firestore();
   await assertSucceeds(getDoc(doc(staffDb, "products/draft-product")));
-  await assertSucceeds(setDoc(doc(staffDb, "products/new"), { status: "draft" }));
+  await assertFails(setDoc(doc(staffDb, "products/new"), { status: "draft" }));
+  await assertFails(
+    updateDoc(doc(staffDb, "products/draft-product"), { status: "active" }),
+  );
+  await assertFails(deleteDoc(doc(staffDb, "products/draft-product")));
+
+  const adminDb = user("admin-product", "admin").firestore();
+  const customerDb = user("customer-product", "customer").firestore();
+  await assertFails(setDoc(doc(adminDb, "products/new"), { status: "draft" }));
+  await assertFails(
+    updateDoc(doc(adminDb, "products/draft-product"), { status: "archived" }),
+  );
+  await assertFails(deleteDoc(doc(adminDb, "products/draft-product")));
+  await assertFails(setDoc(doc(customerDb, "products/new"), { status: "draft" }));
+  await assertFails(
+    updateDoc(doc(customerDb, "products/draft-product"), { status: "active" }),
+  );
+  await assertFails(deleteDoc(doc(customerDb, "products/draft-product")));
+  await assertFails(
+    setDoc(doc(staffDb, "productHandles/new-handle"), {
+      productId: "new",
+      handle: "new-handle",
+    }),
+  );
+  await assertFails(getDoc(doc(staffDb, "productHandles/new-handle")));
 });
 
 test("storefront content is public-readable and staff-writable", async () => {
@@ -277,12 +301,20 @@ test("draft orders are staff-readable; all client and staff writes are denied", 
 });
 
 test("product and collection images are public-readable; other storage paths are denied", async () => {
+  await seedFirestore([
+    ["products/p-1", { status: "active" }],
+    ["products/p-draft", { status: "draft" }],
+  ]);
   await seedStorage("products/p-1/front.png");
+  await seedStorage("products/p-draft/front.png");
   await seedStorage("collections/c-1/hero.png");
   await seedStorage("private/secret.png");
 
   const publicStorage = testEnv.unauthenticatedContext().storage();
+  const staffStorage = user("staff-image-read", "staff").storage();
   await assertSucceeds(getBytes(ref(publicStorage, "products/p-1/front.png")));
+  await assertFails(getBytes(ref(publicStorage, "products/p-draft/front.png")));
+  await assertSucceeds(getBytes(ref(staffStorage, "products/p-draft/front.png")));
   await assertSucceeds(getBytes(ref(publicStorage, "collections/c-1/hero.png")));
   await assertFails(getBytes(ref(publicStorage, "private/secret.png")));
   await assertFails(
@@ -294,6 +326,7 @@ test("product and collection images are public-readable; other storage paths are
 
 test("staff image uploads must be images smaller than 5 MB; staff can delete", async () => {
   const staffStorage = user("staff-7", "staff").storage();
+  const customerStorage = user("customer-storage", "customer").storage();
   const publicStorage = testEnv.unauthenticatedContext().storage();
 
   await assertSucceeds(
@@ -320,6 +353,11 @@ test("staff image uploads must be images smaller than 5 MB; staff can delete", a
   );
   await assertFails(
     uploadBytes(ref(publicStorage, "products/p-2/no-role.png"), new Uint8Array([1]), {
+      contentType: "image/png",
+    }),
+  );
+  await assertFails(
+    uploadBytes(ref(customerStorage, "products/p-2/customer.png"), new Uint8Array([1]), {
       contentType: "image/png",
     }),
   );

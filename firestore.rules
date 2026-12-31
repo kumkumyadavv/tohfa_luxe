@@ -47,7 +47,12 @@ service cloud.firestore {
     // Public catalog access is limited to active products.
     match /products/{productId} {
       allow read: if isStaff() || resource.data.status == 'active';
-      allow write: if isStaff();
+      allow write: if false;
+    }
+
+    // Product handles are reserved atomically by trusted Cloud Functions.
+    match /productHandles/{handle} {
+      allow read, write: if false;
     }
 
     // Published storefront content is public; only staff can manage it.

@@ -8,6 +8,7 @@ import {
 } from "firebase/auth";
 import { useEffect, useState, type FormEvent } from "react";
 import { auth } from "./firebase";
+import { Products } from "./Products";
 
 type AuthView = "loading" | "signed-out" | "checking" | "authorized" | "denied" | "error";
 type StaffRole = "admin" | "staff";
@@ -89,20 +90,7 @@ export function App() {
   }
 
   if (view === "authorized") {
-    return (
-      <main className="auth-shell">
-        <section className="auth-card">
-          <div>
-            <p className="eyebrow">Tohfa Luxe</p>
-            <h1>Admin panel</h1>
-            <p>Signed in as {user?.email} ({role}).</p>
-          </div>
-          <button className="secondary-button" onClick={handleLogout} type="button">
-            Logout
-          </button>
-        </section>
-      </main>
-    );
+    return <Products email={user?.email ?? ""} role={role ?? "staff"} onLogout={handleLogout} />;
   }
 
   if (view === "denied" || view === "error") {

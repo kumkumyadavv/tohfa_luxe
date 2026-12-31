@@ -6,6 +6,12 @@ service firebase.storage {
         && request.auth.token.get('role', '') in ['admin', 'staff'];
     }
 
+    function isActiveProduct(productId) {
+      return firestore.get(
+        /databases/(default)/documents/products/$(productId)
+      ).data.status == 'active';
+    }
+
     function isValidImageUpload() {
       return request.resource != null
         && request.resource.size < 5 * 1024 * 1024
@@ -15,7 +21,7 @@ service firebase.storage {
     }
 
     match /products/{productId}/{imagePath=**} {
-      allow read: if true;
+      allow read: if isStaff() || isActiveProduct(productId);
       allow create, update: if isStaff() && isValidImageUpload();
       allow delete: if isStaff();
     }
