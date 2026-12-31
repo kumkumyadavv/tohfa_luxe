@@ -1,0 +1,17 @@
+{
+  "name": "tohfa-luxe",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "functions"
+  ],
+  "scripts": {
+    "dev:admin": "npm run dev --workspace=@tohfa-luxe/admin",
+    "build": "npm run build --workspaces --if-present",
+    "emulators": "firebase emulators:start --project demo-tohfa"
+  }
+}
