@@ -1,6 +1,6 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "./admin";
-import { parseAedToFils } from "./draftOrders";
+import { parseAedToFils } from "./money";
 
 const documentIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const fulfillmentStatuses = new Set([

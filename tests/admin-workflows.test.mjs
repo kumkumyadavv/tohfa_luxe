@@ -21,6 +21,9 @@ let adminAuth;
 let clientAuth;
 let db;
 let saveCustomer;
+let saveDiscount;
+let saveShippingRate;
+let saveStoreSettings;
 let saveDraftOrder;
 let convertDraftOrder;
 let recordOrderPayment;
@@ -53,6 +56,9 @@ before(async () => {
   const functions = getFunctions(clientApp, "us-central1");
   connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   saveCustomer = httpsCallable(functions, "saveCustomer");
+  saveDiscount = httpsCallable(functions, "saveDiscount");
+  saveShippingRate = httpsCallable(functions, "saveShippingRate");
+  saveStoreSettings = httpsCallable(functions, "saveStoreSettings");
   saveDraftOrder = httpsCallable(functions, "saveDraftOrder");
   convertDraftOrder = httpsCallable(functions, "convertDraftOrder");
   recordOrderPayment = httpsCallable(functions, "recordOrderPayment");
@@ -150,6 +156,7 @@ test("customer and draft callables validate input and convert exactly once", asy
   let customer = (await db.doc("customers/customer-one").get()).data();
   const consentAt = customer.marketingConsentAt;
   await db.doc("customers/customer-one").update({ authUid: "buyer-auth-uid" });
+
   await saveCustomer({ ...customerInput, firstName: "Updated" });
   customer = (await db.doc("customers/customer-one").get()).data();
   assert.equal(customer.createdAt > 0, true);
@@ -325,4 +332,170 @@ test("customer and draft callables validate input and convert exactly once", asy
     .get();
   assert.equal(noteSnapshot.size, 1);
   assert.equal(noteSnapshot.docs[0].data().authorUid.length > 0, true);
+});
+
+test("admin pricing callables calculate coupons and shipping; usage is consumed once transactionally", async () => {
+  await signOut(clientAuth);
+  const staffEmail = await createUser("staff");
+  await signInWithEmailAndPassword(clientAuth, staffEmail, password);
+  for (const callable of [saveDiscount, saveShippingRate, saveStoreSettings]) {
+    await assert.rejects(
+      callable({}),
+      (error) => error.code === "functions/permission-denied",
+    );
+  }
+
+  await signOut(clientAuth);
+  const adminEmail = await createUser("admin");
+  await signInWithEmailAndPassword(clientAuth, adminEmail, password);
+
+  await saveStoreSettings({
+    storeName: "Tohfa Luxe",
+    taxEnabled: false,
+    taxRatePercent: "0",
+    freeShippingThresholdAed: "96.00",
+  });
+  const rateResult = await saveShippingRate({
+    rateId: "",
+    title: "UAE standard",
+    status: "active",
+    priceAed: "7.00",
+  });
+  const rateId = rateResult.data.rateId;
+  assert.equal((await db.doc(`shippingRates/${rateId}`).get()).data().priceFils, 700);
+  await saveShippingRate({
+    rateId,
+    title: "UAE standard",
+    status: "inactive",
+    priceAed: "8.00",
+  });
+  assert.equal((await db.doc(`shippingRates/${rateId}`).get()).data().priceFils, 800);
+
+  const now = Date.now();
+  await saveDiscount({
+    discountId: "new",
+    code: "save10",
+    status: "active",
+    type: "percentage",
+    percentage: "10",
+    usageLimit: "1",
+    startsAt: now - 60_000,
+    endsAt: now + 60 * 60_000,
+  });
+  const storedDiscount = (await db.doc("discounts/SAVE10").get()).data();
+  assert.equal(storedDiscount.code, "SAVE10");
+  assert.equal(storedDiscount.usageCount, 0);
+  await assert.rejects(
+    saveDiscount({
+      discountId: "new",
+      code: "SAVE10",
+      status: "active",
+      type: "fixed_amount",
+      valueAed: "1.00",
+    }),
+    (error) => error.code === "functions/already-exists",
+  );
+  await assert.rejects(
+    saveDiscount({
+      discountId: "new",
+      code: "BAD-DISCOUNT",
+      status: "active",
+      type: "fixed_amount",
+      valueAed: "1.00",
+      extraField: true,
+    }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await saveDiscount({
+    discountId: "new",
+    code: "TOO-MUCH",
+    status: "active",
+    type: "fixed_amount",
+    valueAed: "101.00",
+  });
+  await saveDiscount({
+    discountId: "new",
+    code: "FIVE-OFF",
+    status: "active",
+    type: "fixed_amount",
+    valueAed: "5.00",
+  });
+  await saveDiscount({
+    discountId: "new",
+    code: "FUTURE",
+    status: "active",
+    type: "percentage",
+    percentage: "10",
+    startsAt: now + 60 * 60_000,
+  });
+
+  await db.doc("products/coupon-product").set({
+    title: "Coupon product",
+    handle: "coupon-product",
+    status: "active",
+    productType: "Gift",
+    tags: [],
+    priceFils: 10000,
+    images: [],
+    description: "",
+    isPersonalizable: false,
+    createdAt: now,
+    collectionHandles: [],
+  });
+
+  const couponDraft = (draftId, discountCode = "SAVE10") => ({
+    draftId,
+    items: [{ kind: "product", productId: "coupon-product", quantity: 1 }],
+    discountAed: "0.00",
+    discountCode,
+    shippingAed: "7.00",
+    note: "",
+  });
+  await saveDraftOrder(couponDraft("fixed-discount-draft", "FIVE-OFF"));
+  let fixedDraft = (await db.doc("draftOrders/fixed-discount-draft").get()).data();
+  assert.equal(fixedDraft.discountFils, 500);
+  assert.equal(fixedDraft.shippingFils, 700);
+  assert.equal(fixedDraft.totalFils, 10200);
+
+  await assert.rejects(
+    saveDraftOrder(couponDraft("too-much-draft", "TOO-MUCH")),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await assert.rejects(
+    saveDraftOrder(couponDraft("future-draft", "FUTURE")),
+    (error) => error.code === "functions/failed-precondition",
+  );
+  await saveDraftOrder(couponDraft("coupon-draft-a"));
+  let draft = (await db.doc("draftOrders/coupon-draft-a").get()).data();
+  assert.equal(draft.shippingFils, 700);
+  await saveStoreSettings({
+    storeName: "Tohfa Luxe",
+    taxEnabled: false,
+    taxRatePercent: "0",
+    freeShippingThresholdAed: "80.00",
+  });
+  await saveDraftOrder(couponDraft("coupon-draft-a"));
+  draft = (await db.doc("draftOrders/coupon-draft-a").get()).data();
+  assert.equal(draft.discountFils, 1000);
+  assert.equal(draft.shippingInputFils, 700);
+  assert.equal(draft.shippingFils, 0);
+  assert.equal(draft.totalFils, 9000);
+  await saveDraftOrder(couponDraft("coupon-draft-b"));
+
+  const conversions = await Promise.allSettled([
+    convertDraftOrder({ draftId: "coupon-draft-a", paymentAed: "90.00" }),
+    convertDraftOrder({ draftId: "coupon-draft-b", paymentAed: "90.00" }),
+  ]);
+  const successful = conversions.filter((result) => result.status === "fulfilled");
+  const rejected = conversions.filter((result) => result.status === "rejected");
+  assert.equal(successful.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, "functions/failed-precondition");
+  const finalDiscount = (await db.doc("discounts/SAVE10").get()).data();
+  assert.equal(finalDiscount.usageCount, 1);
+  const redemptions = await Promise.all([
+    db.doc("discounts/SAVE10/redemptions/coupon-draft-a").get(),
+    db.doc("discounts/SAVE10/redemptions/coupon-draft-b").get(),
+  ]);
+  assert.equal(redemptions.filter((snapshot) => snapshot.exists).length, 1);
 });

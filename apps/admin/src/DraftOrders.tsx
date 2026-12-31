@@ -30,6 +30,7 @@ type SaveDraftInput = {
   phone?: string;
   items: Array<ProductDraftLine | CustomDraftLine>;
   discountAed: string;
+  discountCode: string;
   shippingAed: string;
   note: string;
 };
@@ -385,6 +386,7 @@ function DraftEditor({
           }),
       items,
       discountAed: String(values.get("discountAed") ?? "").trim(),
+      discountCode: String(values.get("discountCode") ?? "").trim(),
       shippingAed: String(values.get("shippingAed") ?? "").trim(),
       note: String(values.get("note") ?? "").trim(),
     });
@@ -544,7 +546,9 @@ function DraftEditor({
         <label>
           Discount (AED)
           <input
-            defaultValue={draft ? formatFils(draft.discountFils) : "0.00"}
+            defaultValue={
+              draft && !draft.discountCode ? formatFils(draft.discountFils) : "0.00"
+            }
             inputMode="decimal"
             name="discountAed"
             required
@@ -552,15 +556,32 @@ function DraftEditor({
           />
         </label>
         <label>
+          Discount code (optional)
+          <input
+            defaultValue={draft?.discountCode}
+            maxLength={64}
+            name="discountCode"
+            pattern="[A-Za-z0-9_-]*"
+          />
+        </label>
+        <label>
           Shipping (AED)
           <input
-            defaultValue={draft ? formatFils(draft.shippingFils) : "0.00"}
+            defaultValue={
+              draft
+                ? formatFils(draft.shippingInputFils ?? draft.shippingFils)
+                : "0.00"
+            }
             inputMode="decimal"
             name="shippingAed"
             required
             type="text"
           />
         </label>
+        <p className="form-hint wide-field">
+          Coupon code aur manual discount combine nahi hote. Code validation, discount amount,
+          tax aur settings-based free shipping server calculate karta hai.
+        </p>
         <label className="wide-field">
           Note
           <textarea defaultValue={draft?.note} maxLength={2000} name="note" rows={4} />

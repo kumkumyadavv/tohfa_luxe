@@ -4,7 +4,7 @@ service cloud.firestore {
     // Assumptions: role is a server-managed custom claim (admin or staff).
     // Products use status; orders use customerUid; customer documents use authUid.
     // Storefront content includes collections, menus, pages, posts, redirects,
-    // and shippingRates. Collections and menus are callable-managed.
+    // and shippingRates. Collections, menus, and shipping rates use callables.
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -37,8 +37,7 @@ service cloud.firestore {
       return collectionName in [
         'pages',
         'posts',
-        'redirects',
-        'shippingRates'
+        'redirects'
       ];
     }
 
@@ -92,11 +91,7 @@ service cloud.firestore {
         'settings',
         'locations'
       ] && isStaff();
-      allow write: if collectionName in [
-        'discounts',
-        'settings',
-        'locations'
-      ] && isAdmin();
+      allow write: if collectionName == 'locations' && isAdmin();
     }
 
     // Stock changes are restricted to trusted Cloud Functions/Admin SDK code.

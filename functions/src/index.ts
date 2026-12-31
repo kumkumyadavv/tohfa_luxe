@@ -1,6 +1,7 @@
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { saveCollectionRecord, saveMenuRecord } from "./collections";
 import { saveCustomerRecord } from "./customers";
+import { saveDiscountRecord } from "./discounts";
 import {
   convertDraftOrderRecord,
   saveDraftOrderRecord,
@@ -11,16 +12,29 @@ import {
   updateOrderFulfillmentRecord,
 } from "./orders";
 import { deleteProductRecord, saveProductRecord } from "./products";
+import {
+  saveShippingRateRecord,
+  saveStoreSettingsRecord,
+} from "./storeSettings";
 
 function requireStaff(request: CallableRequest<unknown>) {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in to manage admin records.");
   }
-
   if (!["admin", "staff"].includes(String(request.auth.token.role ?? ""))) {
     throw new HttpsError("permission-denied", "Admin or staff role is required.");
   }
 
+  return request.auth.uid;
+}
+
+function requireAdmin(request: CallableRequest<unknown>) {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Sign in to manage store settings.");
+  }
+  if (request.auth.token.role !== "admin") {
+    throw new HttpsError("permission-denied", "Admin role is required.");
+  }
   return request.auth.uid;
 }
 
@@ -47,6 +61,21 @@ export const saveCollection = onCall(async (request) => {
 export const saveMenu = onCall(async (request) => {
   requireStaff(request);
   return saveMenuRecord(request.data);
+});
+
+export const saveDiscount = onCall(async (request) => {
+  requireAdmin(request);
+  return saveDiscountRecord(request.data);
+});
+
+export const saveShippingRate = onCall(async (request) => {
+  requireAdmin(request);
+  return saveShippingRateRecord(request.data);
+});
+
+export const saveStoreSettings = onCall(async (request) => {
+  requireAdmin(request);
+  return saveStoreSettingsRecord(request.data);
 });
 
 export const saveDraftOrder = onCall(async (request) => {

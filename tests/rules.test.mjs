@@ -166,6 +166,12 @@ test("storefront content is public-readable while collections and menus are call
       );
       const adminDb = user(`admin-${path.split("/")[0]}`, "admin").firestore();
       await assertFails(setDoc(doc(adminDb, path), { title: "Updated" }));
+    } else if (path.startsWith("shippingRates/")) {
+      await assertFails(setDoc(doc(staffDb, path), { title: "Updated" }));
+      await assertFails(deleteDoc(doc(staffDb, path)));
+      const adminDb = user(`admin-${path.split("/")[0]}`, "admin").firestore();
+      await assertFails(setDoc(doc(adminDb, path), { title: "Updated" }));
+      await assertFails(deleteDoc(doc(adminDb, path)));
     } else {
       await assertSucceeds(setDoc(doc(staffDb, path), { title: "Updated" }));
     }
@@ -271,7 +277,7 @@ test("customers can read their own profile; all profile writes go through Functi
   );
 });
 
-test("restricted operational data is staff-readable and admin-writable only", async () => {
+test("pricing settings are staff-readable but callable-only; locations remain admin-writable", async () => {
   const paths = [
     "discounts/sale",
     "settings/store",
@@ -287,7 +293,12 @@ test("restricted operational data is staff-readable and admin-writable only", as
     await assertFails(getDoc(doc(customerDb, path)));
     await assertFails(setDoc(doc(staffDb, path), { marker: false }));
     await assertFails(setDoc(doc(customerDb, path), { marker: false }));
-    await assertSucceeds(setDoc(doc(adminDb, path), { marker: false }));
+    if (path.startsWith("locations/")) {
+      await assertSucceeds(setDoc(doc(adminDb, path), { marker: false }));
+    } else {
+      await assertFails(setDoc(doc(adminDb, path), { marker: false }));
+      await assertFails(deleteDoc(doc(adminDb, path)));
+    }
   }
 });
 

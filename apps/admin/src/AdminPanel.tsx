@@ -4,13 +4,15 @@ import { CollectionsMenus } from "./CollectionsMenus";
 import { DraftOrders } from "./DraftOrders";
 import { Orders } from "./Orders";
 import { Products } from "./Products";
+import { StoreConfiguration } from "./StoreConfiguration";
 
 type AdminPage =
   | "products"
   | "collections-menus"
   | "customers"
   | "draft-orders"
-  | "orders";
+  | "orders"
+  | "store-configuration";
 
 export function AdminPanel({
   email,
@@ -42,6 +44,7 @@ export function AdminPanel({
           ["customers", "Customers"],
           ["draft-orders", "Draft orders"],
           ["orders", "Orders"],
+          ["store-configuration", "Discounts & shipping"],
         ] as const).map(([key, label]) => (
           <button
             aria-current={page === key ? "page" : undefined}
@@ -59,6 +62,9 @@ export function AdminPanel({
       {page === "customers" && <Customers />}
       {page === "draft-orders" && <DraftOrders />}
       {page === "orders" && <Orders />}
+      {page === "store-configuration" && (
+        <StoreConfiguration canEdit={role === "admin"} />
+      )}
     </main>
   );
 }

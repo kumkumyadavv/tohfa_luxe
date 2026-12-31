@@ -1,5 +1,12 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "./admin";
+import {
+  assertDiscountAvailable,
+  calculateDiscountFils,
+  normalizeDiscountCode,
+  validateStoredDiscount,
+} from "./discounts";
+import { parseAedToFils } from "./money";
 
 const maxItems = 50;
 const maxQuantity = 1000;
@@ -13,6 +20,7 @@ const draftFields = [
   "billingAddress",
   "note",
   "discountCode",
+  "shippingInputFils",
   "items",
   "subtotalFils",
   "discountFils",
@@ -67,17 +75,6 @@ function requireText(
   return value.trim();
 }
 
-export function parseAedToFils(value: unknown, label: string, allowZero = true): number {
-  if (typeof value !== "string") invalid(`${label} must be entered in AED.`);
-  const match = /^(0|[1-9]\d{0,8})(?:\.(\d{1,2}))?$/.exec(value);
-  if (!match) invalid(`${label} must have at most two decimal places.`);
-  const fils = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  if (!Number.isSafeInteger(fils) || (!allowZero && fils <= 0)) {
-    invalid(`${label} is out of range.`);
-  }
-  return fils;
-}
-
 function requireFils(value: unknown, label: string): number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) {
     throw new HttpsError("failed-precondition", `${label} is invalid.`);
@@ -123,16 +120,25 @@ function requireQuantity(value: unknown): number {
 }
 
 function validateSettings(value: Record<string, unknown> | undefined) {
-  if (value === undefined) return { taxEnabled: false, taxRateBps: 0 };
+  if (value === undefined) {
+    return { taxEnabled: false, taxRateBps: 0, freeShippingThresholdFils: 0 };
+  }
+  const freeShippingThresholdFils = value.freeShippingThresholdFils ?? 0;
   if (
     typeof value.taxEnabled !== "boolean" ||
     !Number.isSafeInteger(value.taxRateBps) ||
     Number(value.taxRateBps) < 0 ||
-    Number(value.taxRateBps) > 10000
+    Number(value.taxRateBps) > 10000 ||
+    !Number.isSafeInteger(freeShippingThresholdFils) ||
+    Number(freeShippingThresholdFils) < 0
   ) {
-    throw new HttpsError("failed-precondition", "Store tax settings are invalid.");
+    throw new HttpsError("failed-precondition", "Store pricing settings are invalid.");
   }
-  return { taxEnabled: value.taxEnabled, taxRateBps: Number(value.taxRateBps) };
+  return {
+    taxEnabled: value.taxEnabled,
+    taxRateBps: Number(value.taxRateBps),
+    freeShippingThresholdFils: Number(freeShippingThresholdFils),
+  };
 }
 
 function validateAddress(value: unknown) {
@@ -170,7 +176,17 @@ function validateDraftInput(value: unknown) {
   const input = requireRecord(value, "Draft order data must be an object.");
   assertOnlyKeys(
     input,
-    ["draftId", "customerId", "email", "phone", "items", "discountAed", "shippingAed", "note"],
+    [
+      "draftId",
+      "customerId",
+      "email",
+      "phone",
+      "items",
+      "discountAed",
+      "discountCode",
+      "shippingAed",
+      "note",
+    ],
     "Draft order contains an unknown field.",
   );
 
@@ -197,7 +213,11 @@ function validateDraftInput(value: unknown) {
   }
   const items = input.items.map(parseLine);
   const discountFils = parseAedToFils(input.discountAed, "Discount");
-  const shippingFils = parseAedToFils(input.shippingAed, "Shipping");
+  const discountCode = normalizeDiscountCode(input.discountCode);
+  if (discountCode !== undefined && discountFils > 0) {
+    invalid("A discount code cannot be combined with a manual discount.");
+  }
+  const shippingInputFils = parseAedToFils(input.shippingAed, "Shipping");
   const note = requireText(input.note ?? "", "Note", 2000, true);
 
   return {
@@ -207,7 +227,8 @@ function validateDraftInput(value: unknown) {
     phone,
     items,
     discountFils,
-    shippingFils,
+    discountCode,
+    shippingInputFils,
     note,
   };
 }
@@ -221,6 +242,10 @@ export async function saveDraftOrderRecord(value: unknown) {
   const input = validateDraftInput(value);
   const draftRef = db.collection("draftOrders").doc(input.draftId);
   const settingsRef = db.collection("settings").doc("store");
+  const discountRef =
+    input.discountCode === undefined
+      ? undefined
+      : db.collection("discounts").doc(input.discountCode);
   const customerRef =
     input.customerId === undefined
       ? undefined
@@ -236,6 +261,8 @@ export async function saveDraftOrderRecord(value: unknown) {
   await db.runTransaction(async (transaction) => {
     const draftSnapshot = await transaction.get(draftRef);
     const settingsSnapshot = await transaction.get(settingsRef);
+    const discountSnapshot =
+      discountRef === undefined ? undefined : await transaction.get(discountRef);
     const customerSnapshot =
       customerRef === undefined ? undefined : await transaction.get(customerRef);
     const productSnapshots = await Promise.all(
@@ -318,12 +345,30 @@ export async function saveDraftOrderRecord(value: unknown) {
       if (!Number.isSafeInteger(lineTotal)) invalid("Draft line total is too large.");
       subtotalFils = addSafe(subtotalFils, lineTotal, "Draft subtotal");
     }
-    if (input.discountFils > subtotalFils) {
+    let discountFils = input.discountFils;
+    if (discountRef !== undefined) {
+      if (discountSnapshot === undefined || !discountSnapshot.exists) {
+        throw new HttpsError("not-found", "Discount code was not found.");
+      }
+      if (input.discountCode === undefined) {
+        throw new HttpsError("failed-precondition", "Discount code is missing.");
+      }
+      const discount = validateStoredDiscount(input.discountCode, discountSnapshot.data());
+      assertDiscountAvailable(discount, now);
+      discountFils = calculateDiscountFils(discount, subtotalFils);
+    }
+    if (discountFils > subtotalFils) {
       invalid("Discount cannot exceed the item subtotal.");
     }
+    const discountedSubtotalFils = subtotalFils - discountFils;
+    const shippingFils =
+      settings.freeShippingThresholdFils > 0 &&
+      discountedSubtotalFils >= settings.freeShippingThresholdFils
+        ? 0
+        : input.shippingInputFils;
     const taxableFils = addSafe(
-      subtotalFils - input.discountFils,
-      input.shippingFils,
+      discountedSubtotalFils,
+      shippingFils,
       "Taxable amount",
     );
     const taxFils = settings.taxEnabled
@@ -335,8 +380,8 @@ export async function saveDraftOrderRecord(value: unknown) {
     const totalFils = addSafe(taxableFils, taxFils, "Draft total");
     totals = {
       subtotalFils,
-      discountFils: input.discountFils,
-      shippingFils: input.shippingFils,
+      discountFils,
+      shippingFils,
       taxFils,
       totalFils,
     };
@@ -356,10 +401,6 @@ export async function saveDraftOrderRecord(value: unknown) {
       existing?.billingAddress === undefined
         ? undefined
         : validateAddress(existing.billingAddress);
-    const discountCode =
-      existing?.discountCode === undefined || existing.discountCode === ""
-        ? undefined
-        : requireText(existing.discountCode, "Discount code", 100);
     const draft = {
       id: input.draftId,
       ...(input.customerId === undefined ? {} : { customerId: input.customerId }),
@@ -367,7 +408,10 @@ export async function saveDraftOrderRecord(value: unknown) {
       ...(phone === undefined ? {} : { phone }),
       ...(shippingAddress === undefined ? {} : { shippingAddress }),
       ...(billingAddress === undefined ? {} : { billingAddress }),
-      ...(discountCode === undefined ? {} : { discountCode }),
+      ...(input.discountCode === undefined
+        ? {}
+        : { discountCode: input.discountCode }),
+      shippingInputFils: input.shippingInputFils,
       ...(input.note.length === 0 ? {} : { note: input.note }),
       items: orderItems,
       ...totals,
@@ -458,6 +502,52 @@ export async function convertDraftOrderRecord(value: unknown, authorUid: string)
           : undefined;
     }
 
+    let discountUsage:
+      | {
+          ref: FirebaseFirestore.DocumentReference;
+          redemptionRef: FirebaseFirestore.DocumentReference;
+          usageCount: number;
+        }
+      | undefined;
+    if (typeof draft.discountCode === "string" && draft.discountCode.length > 0) {
+      const code = normalizeDiscountCode(draft.discountCode);
+      if (code === undefined || code !== draft.discountCode) {
+        throw new HttpsError("failed-precondition", "Draft discount code is invalid.");
+      }
+      const discountRef = db.collection("discounts").doc(code);
+      const redemptionRef = discountRef.collection("redemptions").doc(draftId);
+      const [discountSnapshot, redemptionSnapshot] = await Promise.all([
+        transaction.get(discountRef),
+        transaction.get(redemptionRef),
+      ]);
+      if (!discountSnapshot.exists) {
+        throw new HttpsError("failed-precondition", "Draft discount code no longer exists.");
+      }
+      if (redemptionSnapshot.exists) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This draft has already used the discount code.",
+        );
+      }
+      const discount = validateStoredDiscount(code, discountSnapshot.data());
+      assertDiscountAvailable(discount, now);
+      const calculatedDiscountFils = calculateDiscountFils(discount, subtotalFils);
+      if (calculatedDiscountFils !== discountFils) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Discount changed; save the draft again before converting it.",
+        );
+      }
+      if (!Number.isSafeInteger(discount.usageCount + 1)) {
+        throw new HttpsError("resource-exhausted", "Discount usage counter is full.");
+      }
+      discountUsage = {
+        ref: discountRef,
+        redemptionRef,
+        usageCount: discount.usageCount,
+      };
+    }
+
     const payment = {
       id: paymentId,
       method: "manual",
@@ -473,6 +563,9 @@ export async function convertDraftOrderRecord(value: unknown, authorUid: string)
       ...(customerUid === undefined ? {} : { customerUid }),
       ...(typeof draft.email === "string" ? { email: draft.email } : {}),
       ...(typeof draft.phone === "string" ? { phone: draft.phone } : {}),
+      ...(typeof draft.discountCode === "string"
+        ? { discountCode: draft.discountCode }
+        : {}),
       ...(draft.shippingAddress === undefined
         ? {}
         : { shippingAddress: draft.shippingAddress }),
@@ -524,6 +617,17 @@ export async function convertDraftOrderRecord(value: unknown, authorUid: string)
       nextOrderNumber: nextOrderNumber + 1,
       updatedAt: now,
     });
+    if (discountUsage !== undefined) {
+      transaction.update(discountUsage.ref, {
+        usageCount: discountUsage.usageCount + 1,
+        updatedAt: now,
+      });
+      transaction.create(discountUsage.redemptionRef, {
+        draftId,
+        orderId: orderRef.id,
+        usedAt: now,
+      });
+    }
     result = { orderId: orderRef.id, orderNumber };
   });
 

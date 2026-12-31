@@ -166,6 +166,7 @@ export type DraftOrder = {
   billingAddress?: Address;
   note?: string;
   discountCode?: string;
+  shippingInputFils?: number;
   items: OrderItem[];
   subtotalFils: number;
   discountFils: number;
@@ -187,9 +188,11 @@ export type Discount =
       type: "fixed_amount";
       valueFils: number;
       usageLimit?: number;
+      usageCount?: number;
       startsAt?: number;
       endsAt?: number;
       createdAt: number;
+      updatedAt?: number;
     }
   | {
       id: string;
@@ -198,9 +201,11 @@ export type Discount =
       type: "percentage";
       percentage: number;
       usageLimit?: number;
+      usageCount?: number;
       startsAt?: number;
       endsAt?: number;
       createdAt: number;
+      updatedAt?: number;
     };
 
 export type ShippingRateStatus = "active" | "inactive";
@@ -220,5 +225,6 @@ export type Settings = {
   currency: "AED";
   taxEnabled: boolean;
   taxRateBps: number;
+  freeShippingThresholdFils?: number;
   updatedAt: number;
 };
