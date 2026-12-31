@@ -25,6 +25,9 @@ import {
 } from "firebase/storage";
 
 const projectId = "demo-tohfa";
+const emulatorHost = process.env.RULES_TEST_HOST ?? "127.0.0.1";
+const firestorePort = Number(process.env.RULES_TEST_FIRESTORE_PORT ?? 18080);
+const storagePort = Number(process.env.RULES_TEST_STORAGE_PORT ?? 19199);
 let testEnv;
 
 before(async () => {
@@ -34,10 +37,14 @@ before(async () => {
   ]);
   testEnv = await initializeTestEnvironment({
     projectId,
-    firestore: { rules: firestoreRules },
+    firestore: {
+      host: emulatorHost,
+      port: firestorePort,
+      rules: firestoreRules,
+    },
     storage: {
-      host: "127.0.0.1",
-      port: 9199,
+      host: emulatorHost,
+      port: storagePort,
       rules: storageRules,
     },
   });
@@ -109,7 +116,17 @@ test("storefront content is public-readable and staff-writable", async () => {
     "redirects/old-url",
     "shippingRates/uae",
   ];
-  await seedFirestore(paths.map((path) => [path, { title: "Public content" }]));
+  await seedFirestore(
+    paths.map((path) => [
+      path,
+      {
+        title: "Public content",
+        ...(path.startsWith("pages/") || path.startsWith("posts/")
+          ? { status: "published" }
+          : {}),
+      },
+    ]),
+  );
 
   const publicDb = testEnv.unauthenticatedContext().firestore();
   const staffDb = user("staff-2", "staff").firestore();
@@ -207,7 +224,6 @@ test("restricted operational data is staff-readable and admin-writable only", as
     "discounts/sale",
     "settings/store",
     "locations/main",
-    "inventory/product_main",
   ];
   await seedFirestore(paths.map((path) => [path, { marker: true }]));
 
@@ -221,6 +237,31 @@ test("restricted operational data is staff-readable and admin-writable only", as
     await assertFails(setDoc(doc(customerDb, path), { marker: false }));
     await assertSucceeds(setDoc(doc(adminDb, path), { marker: false }));
   }
+});
+
+test("inventory is staff-readable and never client-writable, including admins", async () => {
+  await seedFirestore([["inventory/product_main", { marker: true }]]);
+
+  const staffDb = user("staff-inventory", "staff").firestore();
+  const adminDb = user("admin-inventory", "admin").firestore();
+  const customerDb = user("customer-inventory", "customer").firestore();
+
+  await assertSucceeds(getDoc(doc(staffDb, "inventory/product_main")));
+  await assertSucceeds(getDoc(doc(adminDb, "inventory/product_main")));
+  await assertFails(getDoc(doc(customerDb, "inventory/product_main")));
+
+  await assertFails(
+    setDoc(doc(adminDb, "inventory/product_main"), { marker: false }),
+  );
+  await assertFails(
+    setDoc(doc(adminDb, "inventory/new-product"), { marker: true }),
+  );
+  await assertFails(
+    setDoc(doc(staffDb, "inventory/product_main"), { marker: false }),
+  );
+  await assertFails(
+    setDoc(doc(customerDb, "inventory/product_main"), { marker: false }),
+  );
 });
 
 test("draft orders are staff-readable; all client and staff writes are denied", async () => {

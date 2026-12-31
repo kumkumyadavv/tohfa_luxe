@@ -33,6 +33,17 @@ service cloud.firestore {
       );
     }
 
+    function isStorefrontContent(collectionName) {
+      return collectionName in [
+        'collections',
+        'menus',
+        'pages',
+        'posts',
+        'redirects',
+        'shippingRates'
+      ];
+    }
+
     // Public catalog access is limited to active products.
     match /products/{productId} {
       allow read: if isStaff() || resource.data.status == 'active';
@@ -41,15 +52,9 @@ service cloud.firestore {
 
     // Published storefront content is public; only staff can manage it.
     match /{collectionName}/{documentId} {
-      allow read: if isStaff() || isPublicContent(collectionName);
-      allow write: if collectionName in [
-        'collections',
-        'menus',
-        'pages',
-        'posts',
-        'redirects',
-        'shippingRates'
-      ] && isStaff();
+      allow read: if isPublicContent(collectionName)
+        || (isStaff() && isStorefrontContent(collectionName));
+      allow write: if isStorefrontContent(collectionName) && isStaff();
     }
 
     // Customers can read their own orders; all writes go through trusted code.
@@ -76,20 +81,24 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Operational and pricing configuration is admin-managed.
+    // Pricing and location configuration is admin-managed.
     match /{collectionName}/{documentId} {
       allow read: if collectionName in [
         'discounts',
         'settings',
-        'locations',
-        'inventory'
+        'locations'
       ] && isStaff();
       allow write: if collectionName in [
         'discounts',
         'settings',
-        'locations',
-        'inventory'
+        'locations'
       ] && isAdmin();
+    }
+
+    // Stock changes are restricted to trusted Cloud Functions/Admin SDK code.
+    match /inventory/{inventoryId} {
+      allow read: if isStaff();
+      allow write: if false;
     }
 
     // Everything not explicitly matched above is denied.
