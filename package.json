@@ -12,6 +12,13 @@
   "scripts": {
     "dev:admin": "npm run dev --workspace=@tohfa-luxe/admin",
     "build": "npm run build --workspaces --if-present",
-    "emulators": "firebase emulators:start --project demo-tohfa"
+    "emulators": "firebase emulators:start --project demo-tohfa",
+    "test:rules": "firebase emulators:exec --project demo-tohfa --only firestore,storage \"node --test tests/rules.test.mjs\"",
+    "auth:emulator-user": "npm run auth:emulator-user --workspace=functions"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0",
+    "firebase-tools": "^14.12.0"
   }
 }

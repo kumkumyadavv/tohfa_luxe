@@ -1,15 +1,91 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isStaff() {
-      return request.auth != null
-        && request.auth.token.get('role', '') in ['admin', 'staff'];
+    // Assumptions: role is a server-managed custom claim (admin or staff).
+    // Products use status; orders use customerUid; customer documents use authUid.
+    // Storefront collections are collections, menus, pages, posts, redirects,
+    // and shippingRates. Draft and operational records are server/staff managed.
+    function isAuthenticated() {
+      return request.auth != null;
     }
 
-    match /products/{id} {
-      allow read: if resource.data.status == 'active' || isStaff();
+    function hasRole(role) {
+      return isAuthenticated() && request.auth.token.get('role', '') == role;
+    }
+
+    function isStaff() {
+      return hasRole('admin') || hasRole('staff');
+    }
+
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    // Public catalog access is limited to active products.
+    match /products/{productId} {
+      allow read: if isStaff() || resource.data.status == 'active';
       allow write: if isStaff();
+    }
+
+    // Published storefront content is public; only staff can manage it.
+    match /{collectionName}/{documentId} {
+      allow read: if collectionName in [
+        'collections',
+        'menus',
+        'pages',
+        'posts',
+        'redirects',
+        'shippingRates'
+      ];
+      allow write: if collectionName in [
+        'collections',
+        'menus',
+        'pages',
+        'posts',
+        'redirects',
+        'shippingRates'
+      ] && isStaff();
+    }
+
+    // Customers can read their own orders; all writes go through trusted code.
+    match /orders/{orderId} {
+      allow read: if isStaff()
+        || (isAuthenticated() && resource.data.customerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Customer profiles contain PII and are readable only by their owner or staff.
+    match /customers/{customerId} {
+      allow read: if isStaff()
+        || (isAuthenticated() && resource.data.authUid == request.auth.uid);
+      allow write: if isStaff();
+    }
+
+    // Draft orders are staff-readable; writes remain server-only.
+    match /draftOrders/{draftOrderId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // Operational and pricing configuration is admin-managed.
+    match /{collectionName}/{documentId} {
+      allow read: if collectionName in [
+        'discounts',
+        'settings',
+        'locations',
+        'inventory'
+      ] && isStaff();
+      allow write: if collectionName in [
+        'discounts',
+        'settings',
+        'locations',
+        'inventory'
+      ] && isAdmin();
+    }
+
+    // Everything not explicitly matched above is denied.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
