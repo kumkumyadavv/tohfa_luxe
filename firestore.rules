@@ -77,7 +77,7 @@ service cloud.firestore {
     match /customers/{customerId} {
       allow read: if isStaff()
         || (isAuthenticated() && resource.data.authUid == request.auth.uid);
-      allow write: if isStaff();
+      allow write: if false;
     }
 
     // Draft orders are staff-readable; writes remain server-only.

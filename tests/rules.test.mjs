@@ -223,7 +223,7 @@ test("orders are readable only by the owning customer or staff and never client-
   );
 });
 
-test("customers can read only their own profile; staff can read and write", async () => {
+test("customers can read their own profile; all profile writes go through Functions", async () => {
   await seedFirestore([
     ["customers/customer-a", { authUid: "customer-a", email: "a@example.com" }],
     ["customers/customer-b", { authUid: "customer-b", email: "b@example.com" }],
@@ -235,10 +235,20 @@ test("customers can read only their own profile; staff can read and write", asyn
   await assertFails(getDoc(doc(ownerDb, "customers/customer-b")));
   await assertFails(setDoc(doc(ownerDb, "customers/customer-a"), { authUid: "customer-a" }));
   await assertSucceeds(getDoc(doc(staffDb, "customers/customer-b")));
-  await assertSucceeds(
+  await assertFails(
     setDoc(doc(staffDb, "customers/customer-a"), {
       authUid: "customer-a",
       email: "updated@example.com",
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(staffDb, "customers/customer-a"), { email: "updated@example.com" }),
+  );
+  const adminDb = user("admin-customer", "admin").firestore();
+  await assertFails(
+    setDoc(doc(adminDb, "customers/customer-new"), {
+      email: "new@example.com",
+      authUid: "admin-customer",
     }),
   );
 });

@@ -93,15 +93,7 @@ function getErrorMessage(error: unknown) {
   return "Product save nahi ho saka.";
 }
 
-export function Products({
-  email,
-  role,
-  onLogout,
-}: {
-  email: string;
-  role: "admin" | "staff";
-  onLogout: () => void;
-}) {
+export function Products() {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ProductStatus>("all");
@@ -275,18 +267,7 @@ export function Products({
   }
 
   return (
-    <main className="products-shell">
-      <header className="products-header">
-        <div>
-          <p className="eyebrow">Tohfa Luxe · {role}</p>
-          <h1>Products</h1>
-          <p>Signed in as {email}</p>
-        </div>
-        <button className="secondary-button" onClick={onLogout} type="button">
-          Logout
-        </button>
-      </header>
-
+    <section className="products-shell">
       {errorMessage && <p className="error-message products-error" role="alert">{errorMessage}</p>}
 
       {showForm ? (
@@ -395,7 +376,7 @@ export function Products({
           </nav>
         </section>
       )}
-    </main>
+    </section>
   );
 }
 

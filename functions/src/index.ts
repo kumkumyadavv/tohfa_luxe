@@ -1,4 +1,9 @@
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { saveCustomerRecord } from "./customers";
+import {
+  convertDraftOrderRecord,
+  saveDraftOrderRecord,
+} from "./draftOrders";
 import { deleteProductRecord, saveProductRecord } from "./products";
 
 function requireStaff(request: CallableRequest<unknown>) {
@@ -9,6 +14,8 @@ function requireStaff(request: CallableRequest<unknown>) {
   if (!["admin", "staff"].includes(String(request.auth.token.role ?? ""))) {
     throw new HttpsError("permission-denied", "Admin or staff role is required.");
   }
+
+  return request.auth.uid;
 }
 
 export const saveProduct = onCall(async (request) => {
@@ -19,4 +26,19 @@ export const saveProduct = onCall(async (request) => {
 export const deleteProduct = onCall(async (request) => {
   requireStaff(request);
   return deleteProductRecord(request.data);
+});
+
+export const saveCustomer = onCall(async (request) => {
+  requireStaff(request);
+  return saveCustomerRecord(request.data);
+});
+
+export const saveDraftOrder = onCall(async (request) => {
+  requireStaff(request);
+  return saveDraftOrderRecord(request.data);
+});
+
+export const convertDraftOrder = onCall(async (request) => {
+  const authorUid = requireStaff(request);
+  return convertDraftOrderRecord(request.data, authorUid);
 });

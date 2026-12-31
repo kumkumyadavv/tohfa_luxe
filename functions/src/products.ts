@@ -1,9 +1,5 @@
-import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-
-if (getApps().length === 0) initializeApp();
-const db = getFirestore();
+import { db } from "./admin";
 const productFields = [
   "title",
   "handle",

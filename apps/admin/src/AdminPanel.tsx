@@ -1,0 +1,53 @@
+import { useState } from "react";
+import { Customers } from "./Customers";
+import { DraftOrders } from "./DraftOrders";
+import { Products } from "./Products";
+
+type AdminPage = "products" | "customers" | "draft-orders";
+
+export function AdminPanel({
+  email,
+  role,
+  onLogout,
+}: {
+  email: string;
+  role: "admin" | "staff";
+  onLogout: () => void;
+}) {
+  const [page, setPage] = useState<AdminPage>("products");
+
+  return (
+    <main className="admin-shell">
+      <header className="admin-header">
+        <div>
+          <p className="eyebrow">Tohfa Luxe · {role}</p>
+          <h1>Admin panel</h1>
+          <p>Signed in as {email}</p>
+        </div>
+        <button className="secondary-button" onClick={onLogout} type="button">
+          Logout
+        </button>
+      </header>
+      <nav aria-label="Admin sections" className="admin-tabs">
+        {([
+          ["products", "Products"],
+          ["customers", "Customers"],
+          ["draft-orders", "Draft orders"],
+        ] as const).map(([key, label]) => (
+          <button
+            aria-current={page === key ? "page" : undefined}
+            className={page === key ? "admin-tab active" : "admin-tab"}
+            key={key}
+            onClick={() => setPage(key)}
+            type="button"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {page === "products" && <Products />}
+      {page === "customers" && <Customers />}
+      {page === "draft-orders" && <DraftOrders />}
+    </main>
+  );
+}

@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { deleteApp, initializeApp as initializeClientApp } from "firebase/app";
+import {
+  connectAuthEmulator,
+  inMemoryPersistence,
+  initializeAuth,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import { connectFunctionsEmulator, getFunctions, httpsCallable } from "firebase/functions";
+import { getApps, initializeApp as initializeAdminApp } from "firebase-admin/app";
+import { getAuth as getAdminAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
+
+const projectId = "demo-tohfa";
+const password = "emulator-password";
+let adminApp;
+let clientApp;
+let adminAuth;
+let clientAuth;
+let db;
+let saveCustomer;
+let saveDraftOrder;
+let convertDraftOrder;
+
+before(async () => {
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
+  process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:18080";
+
+  adminApp =
+    getApps().find((app) => app.name === "admin-workflows-test-admin") ??
+    initializeAdminApp({ projectId }, "admin-workflows-test-admin");
+  adminAuth = getAdminAuth(adminApp);
+  db = getFirestore(adminApp);
+
+  clientApp = initializeClientApp(
+    {
+      apiKey: "demo-api-key",
+      authDomain: `${projectId}.firebaseapp.com`,
+      projectId,
+      appId: "admin-workflows-test-client",
+    },
+    "admin-workflows-test-client",
+  );
+  clientAuth = initializeAuth(clientApp, { persistence: inMemoryPersistence });
+  connectAuthEmulator(clientAuth, "http://127.0.0.1:9099", {
+    disableWarnings: true,
+  });
+  const functions = getFunctions(clientApp, "us-central1");
+  connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+  saveCustomer = httpsCallable(functions, "saveCustomer");
+  saveDraftOrder = httpsCallable(functions, "saveDraftOrder");
+  convertDraftOrder = httpsCallable(functions, "convertDraftOrder");
+});
+
+after(async () => {
+  if (clientAuth) await signOut(clientAuth);
+  if (clientApp) await deleteApp(clientApp);
+  await adminApp?.delete();
+});
+
+async function createUser(role) {
+  const email = `${role}-${crypto.randomUUID()}@example.test`;
+  const user = await adminAuth.createUser({ email, password });
+  await adminAuth.setCustomUserClaims(user.uid, { role });
+  return email;
+}
+
+test("customer and draft callables validate input and convert exactly once", async () => {
+  await assert.rejects(
+    saveCustomer({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
+  await assert.rejects(
+    saveDraftOrder({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
+  await assert.rejects(
+    convertDraftOrder({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
+
+  const customerRoleEmail = await createUser("customer");
+  await signInWithEmailAndPassword(clientAuth, customerRoleEmail, password);
+  await assert.rejects(
+    saveCustomer({}),
+    (error) => error.code === "functions/permission-denied",
+  );
+
+  const staffEmail = await createUser("staff");
+  await signOut(clientAuth);
+  await signInWithEmailAndPassword(clientAuth, staffEmail, password);
+
+  const customerInput = {
+    customerId: "customer-one",
+    email: "buyer@example.com",
+    firstName: "Buyer",
+    lastName: "One",
+    phone: "+971 50 123 4567",
+    addresses: [
+      {
+        name: "Buyer One",
+        phone: "+971 50 123 4567",
+        line1: "1 Example Street",
+        city: "Dubai",
+        emirate: "Dubai",
+        country: "AE",
+      },
+    ],
+    tags: ["vip"],
+    marketingConsent: true,
+  };
+  await assert.rejects(
+    saveCustomer({ ...customerInput, isAdmin: true }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await saveCustomer(customerInput);
+
+  let customer = (await db.doc("customers/customer-one").get()).data();
+  const consentAt = customer.marketingConsentAt;
+  await db.doc("customers/customer-one").update({ authUid: "buyer-auth-uid" });
+  await saveCustomer({ ...customerInput, firstName: "Updated" });
+  customer = (await db.doc("customers/customer-one").get()).data();
+  assert.equal(customer.createdAt > 0, true);
+  assert.equal(customer.marketingConsentAt, consentAt);
+  assert.equal(customer.authUid, "buyer-auth-uid");
+
+  await db.doc("products/product-one").set({
+    title: "Gift Box",
+    handle: "gift-box",
+    status: "active",
+    productType: "Gift",
+    tags: [],
+    priceFils: 8550,
+    images: ["products/product-one/front.webp"],
+    description: "",
+    isPersonalizable: false,
+    createdAt: Date.now(),
+    collectionHandles: [],
+  });
+  await db.doc("inventory/product-one_main").set({ quantity: 7, marker: "unchanged" });
+
+  const draftInput = {
+    draftId: "draft-one",
+    customerId: "customer-one",
+    items: [
+      { kind: "product", productId: "product-one", quantity: 2 },
+      { kind: "custom", title: "Gift wrap", priceAed: "20.00", quantity: 1 },
+    ],
+    discountAed: "10.00",
+    shippingAed: "5.00",
+    note: "Leave at reception",
+  };
+  await assert.rejects(
+    saveDraftOrder({ ...draftInput, totalFils: 1 }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await assert.rejects(
+    saveDraftOrder({
+      ...draftInput,
+      items: [{ kind: "product", productId: "product-one", quantity: 2, unitPriceFils: 1 }],
+    }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+
+  await saveDraftOrder(draftInput);
+  let draft = (await db.doc("draftOrders/draft-one").get()).data();
+  assert.equal(draft.subtotalFils, 19100);
+  assert.equal(draft.discountFils, 1000);
+  assert.equal(draft.shippingFils, 500);
+  assert.equal(draft.taxFils, 0);
+  assert.equal(draft.totalFils, 18600);
+  assert.equal(draft.items[0].unitPriceFils, 8550);
+  assert.equal(draft.items[1].unitPriceFils, 2000);
+  assert.deepEqual(draft.shippingAddress, customer.addresses[0]);
+
+  await db.doc("settings/store").set({
+    storeName: "Tohfa Luxe",
+    currency: "AED",
+    taxEnabled: true,
+    taxRateBps: 500,
+    updatedAt: Date.now(),
+  });
+  await saveDraftOrder(draftInput);
+  draft = (await db.doc("draftOrders/draft-one").get()).data();
+  assert.equal(draft.taxFils, 930);
+  assert.equal(draft.totalFils, 19530);
+
+  const conversions = await Promise.allSettled([
+    convertDraftOrder({
+      draftId: "draft-one",
+      paymentAed: "10.00",
+      paymentReference: "cash-receipt-1",
+    }),
+    convertDraftOrder({
+      draftId: "draft-one",
+      paymentAed: "10.00",
+      paymentReference: "cash-receipt-1",
+    }),
+  ]);
+  const successful = conversions.filter((result) => result.status === "fulfilled");
+  const rejected = conversions.filter((result) => result.status === "rejected");
+  assert.equal(successful.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, "functions/failed-precondition");
+
+  const conversion = successful[0].value.data;
+  const order = (await db.doc(`orders/${conversion.orderId}`).get()).data();
+  assert.equal(order.orderNumber, "TL-000001");
+  assert.equal(order.source, "draft");
+  assert.equal(order.totalFils, 19530);
+  assert.equal(order.paymentStatus, "pending_payment");
+  assert.equal(order.customerUid, "buyer-auth-uid");
+  assert.equal(order.payments.length, 1);
+  assert.equal(order.payments[0].method, "manual");
+  assert.equal(order.payments[0].amountFils, 1000);
+  assert.equal(order.payments[0].reference, "cash-receipt-1");
+  const privateNote = (
+    await db.doc(`orders/${conversion.orderId}/private/draft-note`).get()
+  ).data();
+  assert.equal(privateNote.note, "Leave at reception");
+  assert.equal(privateNote.authorUid.length > 0, true);
+
+  const convertedDraft = (await db.doc("draftOrders/draft-one").get()).data();
+  assert.equal(convertedDraft.status, "completed");
+  assert.equal(convertedDraft.orderId, conversion.orderId);
+  const inventory = (await db.doc("inventory/product-one_main").get()).data();
+  assert.equal(inventory.quantity, 7);
+  assert.equal(inventory.marker, "unchanged");
+  assert.equal((await db.collection("orders").get()).size, 1);
+});

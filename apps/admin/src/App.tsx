@@ -8,7 +8,7 @@ import {
 } from "firebase/auth";
 import { useEffect, useState, type FormEvent } from "react";
 import { auth } from "./firebase";
-import { Products } from "./Products";
+import { AdminPanel } from "./AdminPanel";
 
 type AuthView = "loading" | "signed-out" | "checking" | "authorized" | "denied" | "error";
 type StaffRole = "admin" | "staff";
@@ -90,7 +90,13 @@ export function App() {
   }
 
   if (view === "authorized") {
-    return <Products email={user?.email ?? ""} role={role ?? "staff"} onLogout={handleLogout} />;
+    return (
+      <AdminPanel
+        email={user?.email ?? ""}
+        onLogout={handleLogout}
+        role={role ?? "staff"}
+      />
+    );
   }
 
   if (view === "denied" || view === "error") {
