@@ -4,11 +4,16 @@ import {
   convertDraftOrderRecord,
   saveDraftOrderRecord,
 } from "./draftOrders";
+import {
+  addOrderPrivateNoteRecord,
+  recordOrderPaymentRecord,
+  updateOrderFulfillmentRecord,
+} from "./orders";
 import { deleteProductRecord, saveProductRecord } from "./products";
 
 function requireStaff(request: CallableRequest<unknown>) {
   if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in to manage products.");
+    throw new HttpsError("unauthenticated", "Sign in to manage admin records.");
   }
 
   if (!["admin", "staff"].includes(String(request.auth.token.role ?? ""))) {
@@ -41,4 +46,19 @@ export const saveDraftOrder = onCall(async (request) => {
 export const convertDraftOrder = onCall(async (request) => {
   const authorUid = requireStaff(request);
   return convertDraftOrderRecord(request.data, authorUid);
+});
+
+export const recordOrderPayment = onCall(async (request) => {
+  requireStaff(request);
+  return recordOrderPaymentRecord(request.data);
+});
+
+export const updateOrderFulfillment = onCall(async (request) => {
+  requireStaff(request);
+  return updateOrderFulfillmentRecord(request.data);
+});
+
+export const addOrderPrivateNote = onCall(async (request) => {
+  const authorUid = requireStaff(request);
+  return addOrderPrivateNoteRecord(request.data, authorUid);
 });

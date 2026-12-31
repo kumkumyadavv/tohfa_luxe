@@ -67,7 +67,7 @@ function requireText(
   return value.trim();
 }
 
-function parseAedToFils(value: unknown, label: string, allowZero = true): number {
+export function parseAedToFils(value: unknown, label: string, allowZero = true): number {
   if (typeof value !== "string") invalid(`${label} must be entered in AED.`);
   const match = /^(0|[1-9]\d{0,8})(?:\.(\d{1,2}))?$/.exec(value);
   if (!match) invalid(`${label} must have at most two decimal places.`);
@@ -485,6 +485,7 @@ export async function convertDraftOrderRecord(value: unknown, authorUid: string)
       taxFils,
       totalFils,
       refundedFils: 0,
+      balanceFils: totalFils - paymentFils,
       paymentStatus: paymentFils === totalFils ? "paid" : "pending_payment",
       fulfillmentStatus: "unfulfilled",
       timeline: [

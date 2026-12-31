@@ -137,6 +137,7 @@ export type Order = {
   taxFils: number;
   totalFils: number;
   refundedFils: number;
+  balanceFils?: number;
   paymentStatus: OrderPaymentStatus;
   fulfillmentStatus: OrderFulfillmentStatus;
   cancelledAt?: number;

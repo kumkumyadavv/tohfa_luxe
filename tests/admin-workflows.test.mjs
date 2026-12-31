@@ -23,6 +23,9 @@ let db;
 let saveCustomer;
 let saveDraftOrder;
 let convertDraftOrder;
+let recordOrderPayment;
+let updateOrderFulfillment;
+let addOrderPrivateNote;
 
 before(async () => {
   process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
@@ -52,6 +55,9 @@ before(async () => {
   saveCustomer = httpsCallable(functions, "saveCustomer");
   saveDraftOrder = httpsCallable(functions, "saveDraftOrder");
   convertDraftOrder = httpsCallable(functions, "convertDraftOrder");
+  recordOrderPayment = httpsCallable(functions, "recordOrderPayment");
+  updateOrderFulfillment = httpsCallable(functions, "updateOrderFulfillment");
+  addOrderPrivateNote = httpsCallable(functions, "addOrderPrivateNote");
 });
 
 after(async () => {
@@ -80,11 +86,35 @@ test("customer and draft callables validate input and convert exactly once", asy
     convertDraftOrder({}),
     (error) => error.code === "functions/unauthenticated",
   );
+  await assert.rejects(
+    recordOrderPayment({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
+  await assert.rejects(
+    updateOrderFulfillment({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
+  await assert.rejects(
+    addOrderPrivateNote({}),
+    (error) => error.code === "functions/unauthenticated",
+  );
 
   const customerRoleEmail = await createUser("customer");
   await signInWithEmailAndPassword(clientAuth, customerRoleEmail, password);
   await assert.rejects(
     saveCustomer({}),
+    (error) => error.code === "functions/permission-denied",
+  );
+  await assert.rejects(
+    recordOrderPayment({}),
+    (error) => error.code === "functions/permission-denied",
+  );
+  await assert.rejects(
+    updateOrderFulfillment({}),
+    (error) => error.code === "functions/permission-denied",
+  );
+  await assert.rejects(
+    addOrderPrivateNote({}),
     (error) => error.code === "functions/permission-denied",
   );
 
@@ -216,6 +246,7 @@ test("customer and draft callables validate input and convert exactly once", asy
   assert.equal(order.payments[0].method, "manual");
   assert.equal(order.payments[0].amountFils, 1000);
   assert.equal(order.payments[0].reference, "cash-receipt-1");
+  assert.equal(order.balanceFils, 18530);
   const privateNote = (
     await db.doc(`orders/${conversion.orderId}/private/draft-note`).get()
   ).data();
@@ -229,4 +260,69 @@ test("customer and draft callables validate input and convert exactly once", asy
   assert.equal(inventory.quantity, 7);
   assert.equal(inventory.marker, "unchanged");
   assert.equal((await db.collection("orders").get()).size, 1);
+
+  const paymentInput = {
+    orderId: conversion.orderId,
+    amountAed: "50.00",
+    reference: "second-payment",
+    idempotencyKey: "payment-request-1",
+  };
+  const duplicatePayments = await Promise.all([
+    recordOrderPayment(paymentInput),
+    recordOrderPayment(paymentInput),
+  ]);
+  assert.equal(
+    duplicatePayments[0].data.paymentId,
+    duplicatePayments[1].data.paymentId,
+  );
+  assert.equal(duplicatePayments[0].data.paymentStatus, "pending_payment");
+  assert.equal(duplicatePayments[0].data.balanceFils, 13530);
+  await assert.rejects(
+    recordOrderPayment({ ...paymentInput, amountAed: "51.00" }),
+    (error) => error.code === "functions/already-exists",
+  );
+  await assert.rejects(
+    recordOrderPayment({
+      orderId: conversion.orderId,
+      amountAed: "150.00",
+      idempotencyKey: "payment-request-over",
+    }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  const finalPayment = await recordOrderPayment({
+    orderId: conversion.orderId,
+    amountAed: "135.30",
+    idempotencyKey: "payment-request-final",
+  });
+  assert.equal(finalPayment.data.paymentStatus, "paid");
+  assert.equal(finalPayment.data.balanceFils, 0);
+
+  await assert.rejects(
+    updateOrderFulfillment({
+      orderId: conversion.orderId,
+      fulfillmentStatus: "shipped",
+    }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await updateOrderFulfillment({
+    orderId: conversion.orderId,
+    fulfillmentStatus: "fulfilled",
+  });
+  await addOrderPrivateNote({
+    orderId: conversion.orderId,
+    note: "Packed and handed to courier",
+  });
+
+  const updatedOrder = (await db.doc(`orders/${conversion.orderId}`).get()).data();
+  assert.equal(updatedOrder.paymentStatus, "paid");
+  assert.equal(updatedOrder.balanceFils, 0);
+  assert.equal(updatedOrder.payments.length, 3);
+  assert.equal(updatedOrder.fulfillmentStatus, "fulfilled");
+  assert.equal(updatedOrder.timeline.at(-1).type, "private_note");
+  const noteSnapshot = await db
+    .collection(`orders/${conversion.orderId}/private`)
+    .where("note", "==", "Packed and handed to courier")
+    .get();
+  assert.equal(noteSnapshot.size, 1);
+  assert.equal(noteSnapshot.docs[0].data().authorUid.length > 0, true);
 });

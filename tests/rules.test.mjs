@@ -221,6 +221,14 @@ test("orders are readable only by the owning customer or staff and never client-
       note: "Client write",
     }),
   );
+  await assertFails(
+    getDoc(doc(staffDb, "orders/order-a/paymentRequests/request-1")),
+  );
+  await assertFails(
+    setDoc(doc(staffDb, "orders/order-a/paymentRequests/request-1"), {
+      amountFils: 100,
+    }),
+  );
 });
 
 test("customers can read their own profile; all profile writes go through Functions", async () => {

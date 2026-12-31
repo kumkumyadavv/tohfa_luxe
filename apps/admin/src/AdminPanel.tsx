@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Customers } from "./Customers";
 import { DraftOrders } from "./DraftOrders";
+import { Orders } from "./Orders";
 import { Products } from "./Products";
 
-type AdminPage = "products" | "customers" | "draft-orders";
+type AdminPage = "products" | "customers" | "draft-orders" | "orders";
 
 export function AdminPanel({
   email,
@@ -33,6 +34,7 @@ export function AdminPanel({
           ["products", "Products"],
           ["customers", "Customers"],
           ["draft-orders", "Draft orders"],
+          ["orders", "Orders"],
         ] as const).map(([key, label]) => (
           <button
             aria-current={page === key ? "page" : undefined}
@@ -48,6 +50,7 @@ export function AdminPanel({
       {page === "products" && <Products />}
       {page === "customers" && <Customers />}
       {page === "draft-orders" && <DraftOrders />}
+      {page === "orders" && <Orders />}
     </main>
   );
 }
