@@ -14,7 +14,10 @@ export type Collection = {
   seo?: Seo;
   kind: "manual" | "smart" | "parent";
   children: string[];
+  productIds?: string[];
   rules?: CollectionRule[];
+  createdAt?: number;
+  updatedAt?: number;
 };
 
 export type MenuItem = {

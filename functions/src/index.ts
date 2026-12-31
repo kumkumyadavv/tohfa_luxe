@@ -1,4 +1,5 @@
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { saveCollectionRecord, saveMenuRecord } from "./collections";
 import { saveCustomerRecord } from "./customers";
 import {
   convertDraftOrderRecord,
@@ -36,6 +37,16 @@ export const deleteProduct = onCall(async (request) => {
 export const saveCustomer = onCall(async (request) => {
   requireStaff(request);
   return saveCustomerRecord(request.data);
+});
+
+export const saveCollection = onCall(async (request) => {
+  requireStaff(request);
+  return saveCollectionRecord(request.data);
+});
+
+export const saveMenu = onCall(async (request) => {
+  requireStaff(request);
+  return saveMenuRecord(request.data);
 });
 
 export const saveDraftOrder = onCall(async (request) => {

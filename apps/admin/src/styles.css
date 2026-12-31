@@ -323,9 +323,43 @@ h1 {
 
 .customer-row,
 .draft-card,
-.order-row {
+.order-row,
+.content-row {
   padding: 18px 0;
   border-top: 1px solid #eee8df;
+}
+
+.content-tabs {
+  margin-bottom: 18px;
+}
+
+.content-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.content-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.content-row h3 {
+  margin: 0 0 5px;
+}
+
+.content-row p,
+.content-row small {
+  display: block;
+  margin: 0;
+  color: #6e6861;
+}
+
+.menu-json-input {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important;
+  font-size: 0.85rem !important;
 }
 
 .order-row {
@@ -708,6 +742,15 @@ h1 {
   .customer-row,
   .convert-form {
     grid-template-columns: 1fr;
+  }
+
+  .content-toolbar-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .content-row {
+    align-items: flex-start;
   }
 
   .order-inline-form {

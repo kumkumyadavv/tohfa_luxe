@@ -14,6 +14,7 @@
     "build": "npm run build --workspaces --if-present",
     "emulators": "firebase emulators:start --project demo-tohfa",
     "test:rules": "firebase emulators:exec --config firebase.rules-test.json --project demo-tohfa --only firestore,storage \"node --test tests/rules.test.mjs\"",
+    "test:collections": "npm run build --workspace=functions && firebase emulators:exec --config firebase.rules-test.json --project demo-tohfa --only auth,firestore,functions \"node --test tests/collections.test.mjs\"",
     "test:products": "npm run build --workspace=functions && firebase emulators:exec --config firebase.rules-test.json --project demo-tohfa --only auth,firestore,functions \"node --test tests/products.test.mjs\"",
     "test:admin-workflows": "npm run build --workspace=functions && firebase emulators:exec --config firebase.rules-test.json --project demo-tohfa --only auth,firestore,functions \"node --test tests/admin-workflows.test.mjs\"",
     "auth:emulator-user": "npm run auth:emulator-user --workspace=functions"

@@ -131,7 +131,7 @@ test("products are public only when active; client writes are denied for every r
   await assertFails(getDoc(doc(staffDb, "productHandles/new-handle")));
 });
 
-test("storefront content is public-readable and staff-writable", async () => {
+test("storefront content is public-readable while collections and menus are callable-only", async () => {
   const paths = [
     "collections/gifts",
     "menus/main",
@@ -157,8 +157,18 @@ test("storefront content is public-readable and staff-writable", async () => {
   const customerDb = user("customer-2", "customer").firestore();
   for (const path of paths) {
     await assertSucceeds(getDoc(doc(publicDb, path)));
-    await assertSucceeds(setDoc(doc(staffDb, path), { title: "Updated" }));
     await assertFails(setDoc(doc(customerDb, path), { title: "Forbidden" }));
+    if (path.startsWith("collections/") || path.startsWith("menus/")) {
+      await assertFails(setDoc(doc(staffDb, path), { title: "Updated" }));
+      await assertFails(deleteDoc(doc(staffDb, path)));
+      await assertFails(
+        setDoc(doc(publicDb, `${path}-new`), { title: "Public write" }),
+      );
+      const adminDb = user(`admin-${path.split("/")[0]}`, "admin").firestore();
+      await assertFails(setDoc(doc(adminDb, path), { title: "Updated" }));
+    } else {
+      await assertSucceeds(setDoc(doc(staffDb, path), { title: "Updated" }));
+    }
   }
 
   await seedFirestore([

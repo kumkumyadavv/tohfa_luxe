@@ -1,10 +1,16 @@
 import { useState } from "react";
 import { Customers } from "./Customers";
+import { CollectionsMenus } from "./CollectionsMenus";
 import { DraftOrders } from "./DraftOrders";
 import { Orders } from "./Orders";
 import { Products } from "./Products";
 
-type AdminPage = "products" | "customers" | "draft-orders" | "orders";
+type AdminPage =
+  | "products"
+  | "collections-menus"
+  | "customers"
+  | "draft-orders"
+  | "orders";
 
 export function AdminPanel({
   email,
@@ -32,6 +38,7 @@ export function AdminPanel({
       <nav aria-label="Admin sections" className="admin-tabs">
         {([
           ["products", "Products"],
+          ["collections-menus", "Collections & menus"],
           ["customers", "Customers"],
           ["draft-orders", "Draft orders"],
           ["orders", "Orders"],
@@ -48,6 +55,7 @@ export function AdminPanel({
         ))}
       </nav>
       {page === "products" && <Products />}
+      {page === "collections-menus" && <CollectionsMenus />}
       {page === "customers" && <Customers />}
       {page === "draft-orders" && <DraftOrders />}
       {page === "orders" && <Orders />}

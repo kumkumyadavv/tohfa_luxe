@@ -33,7 +33,6 @@ type SaveProductInput = {
   description: string;
   isPersonalizable: boolean;
   seo?: Product["seo"];
-  collectionHandles?: string[];
 };
 
 type ProductFormState = {
@@ -243,9 +242,6 @@ export function Products() {
         description: nextFields.description,
         isPersonalizable: nextFields.isPersonalizable,
         ...(editing?.seo === undefined ? {} : { seo: editing.seo }),
-        ...(editing === null
-          ? {}
-          : { collectionHandles: editing.collectionHandles }),
       });
       setShowForm(false);
       setEditing(null);

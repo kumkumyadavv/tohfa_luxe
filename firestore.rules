@@ -3,8 +3,8 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Assumptions: role is a server-managed custom claim (admin or staff).
     // Products use status; orders use customerUid; customer documents use authUid.
-    // Storefront collections are collections, menus, pages, posts, redirects,
-    // and shippingRates. Draft and operational records are server/staff managed.
+    // Storefront content includes collections, menus, pages, posts, redirects,
+    // and shippingRates. Collections and menus are callable-managed.
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -33,10 +33,8 @@ service cloud.firestore {
       );
     }
 
-    function isStorefrontContent(collectionName) {
+    function isStaffWritableStorefrontContent(collectionName) {
       return collectionName in [
-        'collections',
-        'menus',
         'pages',
         'posts',
         'redirects',
@@ -55,11 +53,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Published storefront content is public; only staff can manage it.
+    // Storefront content is public-readable; only explicitly staff-writable
+    // content can be changed by clients. Collections and menus use callables.
     match /{collectionName}/{documentId} {
       allow read: if isPublicContent(collectionName)
-        || (isStaff() && isStorefrontContent(collectionName));
-      allow write: if isStorefrontContent(collectionName) && isStaff();
+        || (isStaff() && isStaffWritableStorefrontContent(collectionName));
+      allow write: if isStaffWritableStorefrontContent(collectionName) && isStaff();
     }
 
     // Customers can read their own orders; all writes go through trusted code.

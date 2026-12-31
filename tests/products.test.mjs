@@ -22,6 +22,7 @@ let clientAuth;
 let db;
 let saveProduct;
 let deleteProduct;
+let saveCollection;
 
 before(async () => {
   process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
@@ -50,6 +51,7 @@ before(async () => {
   connectFunctionsEmulator(functions, "127.0.0.1", 5001);
   saveProduct = httpsCallable(functions, "saveProduct");
   deleteProduct = httpsCallable(functions, "deleteProduct");
+  saveCollection = httpsCallable(functions, "saveCollection");
 });
 
 after(async () => {
@@ -95,10 +97,22 @@ test("callables enforce staff roles, reserve handles atomically, and preserve ed
     description: "Gift-ready packaging",
     isPersonalizable: true,
     seo: { title: "Gift Box SEO", description: "A thoughtful gift" },
-    collectionHandles: ["gifts"],
   };
+  await saveCollection({
+    collectionId: "",
+    title: "Gifts",
+    handle: "gifts",
+    description: "",
+    kind: "manual",
+    children: [],
+    productIds: ["product-one"],
+  });
   await assert.rejects(
     saveProduct({ ...newProduct, unexpected: true }),
+    (error) => error.code === "functions/invalid-argument",
+  );
+  await assert.rejects(
+    saveProduct({ ...newProduct, collectionHandles: ["forged"] }),
     (error) => error.code === "functions/invalid-argument",
   );
   await assert.rejects(
@@ -109,6 +123,7 @@ test("callables enforce staff roles, reserve handles atomically, and preserve ed
 
   const firstSnapshot = await db.doc("products/product-one").get();
   assert.equal(firstSnapshot.data().priceFils, 8550);
+  assert.deepEqual(firstSnapshot.data().collectionHandles, ["gifts"]);
   assert.deepEqual(firstSnapshot.data().images, newProduct.images);
   assert.equal(firstSnapshot.data().seo.title, "Gift Box SEO");
   const createdAt = firstSnapshot.data().createdAt;
@@ -151,4 +166,5 @@ test("callables enforce staff roles, reserve handles atomically, and preserve ed
   await deleteProduct({ productId: "product-one" });
   assert.equal((await db.doc("products/product-one").get()).exists, false);
   assert.equal((await db.doc("productHandles/gift-box-updated").get()).exists, false);
+  assert.deepEqual((await db.doc("collections/gifts").get()).data().productIds, []);
 });

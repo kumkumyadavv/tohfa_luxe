@@ -1,5 +1,11 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import { db } from "./admin";
+import {
+  assertCatalogGeneration,
+  collectionHandlesForProduct,
+  loadCatalogContext,
+  recomputeAllProductCollectionHandles,
+} from "./collections";
 const productFields = [
   "title",
   "handle",
@@ -28,7 +34,6 @@ const inputFields = [
   "description",
   "isPersonalizable",
   "seo",
-  "collectionHandles",
 ];
 const requiredInputFields = [
   "productId",
@@ -190,12 +195,6 @@ function parseInput(value: unknown) {
     invalid("Personalization setting must be true or false.");
   }
 
-  const collectionHandles =
-    input.collectionHandles === undefined
-      ? undefined
-      : requireStringList(input.collectionHandles, "Collections", 50, 120, (handle) =>
-          slugPattern.test(handle),
-        );
   const seo = validateSeo(input.seo);
 
   return {
@@ -212,7 +211,6 @@ function parseInput(value: unknown) {
       isPersonalizable: input.isPersonalizable,
       ...(compareAtFils === undefined ? {} : { compareAtFils }),
       ...(seo === undefined ? {} : { seo }),
-      ...(collectionHandles === undefined ? {} : { collectionHandles }),
     },
     clearsCompareAt: "compareAtAed" in input && compareAtFils === undefined,
   };
@@ -294,73 +292,85 @@ export async function saveProductRecord(value: unknown) {
   const nextHandleRef = db.collection("productHandles").doc(parsed.fields.handle);
   const createdAt = Date.now();
 
-  await db.runTransaction(async (transaction) => {
-    const productSnapshot = await transaction.get(productRef);
-    const existing = productSnapshot.exists ? productSnapshot.data() : undefined;
-    const previousHandle =
-      existing === undefined ? undefined : String(existing.handle ?? "");
-    const previousHandleRef =
-      previousHandle !== undefined && previousHandle.length > 0
-        ? db.collection("productHandles").doc(previousHandle)
-        : undefined;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const context = await loadCatalogContext();
+    try {
+      await db.runTransaction(async (transaction) => {
+        await assertCatalogGeneration(transaction, context.generation);
+        const productSnapshot = await transaction.get(productRef);
+        const existing = productSnapshot.exists ? productSnapshot.data() : undefined;
+        const collectionHandles = collectionHandlesForProduct(
+          parsed.productId,
+          context,
+          existing?.collectionHandles,
+        );
+        const previousHandle =
+          existing === undefined ? undefined : String(existing.handle ?? "");
+        const previousHandleRef =
+          previousHandle !== undefined && previousHandle.length > 0
+            ? db.collection("productHandles").doc(previousHandle)
+            : undefined;
 
-    const nextHandleSnapshot = await transaction.get(nextHandleRef);
-    const previousHandleSnapshot =
-      previousHandleRef === undefined || previousHandleRef.path === nextHandleRef.path
-        ? nextHandleSnapshot
-        : await transaction.get(previousHandleRef);
+        const nextHandleSnapshot = await transaction.get(nextHandleRef);
+        const previousHandleSnapshot =
+          previousHandleRef === undefined || previousHandleRef.path === nextHandleRef.path
+            ? nextHandleSnapshot
+            : await transaction.get(previousHandleRef);
 
-    if (
-      nextHandleSnapshot.exists &&
-      nextHandleSnapshot.data()?.productId !== parsed.productId
-    ) {
-      throw new HttpsError("already-exists", "That product handle is already in use.");
+        if (
+          nextHandleSnapshot.exists &&
+          nextHandleSnapshot.data()?.productId !== parsed.productId
+        ) {
+          throw new HttpsError("already-exists", "That product handle is already in use.");
+        }
+        if (
+          previousHandleSnapshot.exists &&
+          previousHandleSnapshot.data()?.productId !== parsed.productId
+        ) {
+          throw new HttpsError(
+            "failed-precondition",
+            "The existing product handle reservation is inconsistent.",
+          );
+        }
+
+        const merged = {
+          ...(existing ?? {}),
+          ...parsed.fields,
+          images: [
+            ...new Set([
+              ...(Array.isArray(existing?.images) ? existing.images : []),
+              ...parsed.fields.images,
+            ]),
+          ],
+          createdAt: existing?.createdAt ?? createdAt,
+          collectionHandles,
+          ...(parsed.fields.seo === undefined && existing?.seo !== undefined
+            ? { seo: existing.seo }
+            : {}),
+        };
+        if (parsed.clearsCompareAt) delete merged.compareAtFils;
+
+        const product = validateStoredProduct(merged, parsed.productId);
+
+        if (
+          previousHandleRef !== undefined &&
+          previousHandleRef.path !== nextHandleRef.path &&
+          previousHandleSnapshot.exists
+        ) {
+          transaction.delete(previousHandleRef);
+        }
+        transaction.set(productRef, product);
+        transaction.set(nextHandleRef, {
+          productId: parsed.productId,
+          handle: product.handle,
+        });
+      });
+      return { productId: parsed.productId };
+    } catch (error) {
+      if (!(error instanceof HttpsError) || error.code !== "aborted") throw error;
     }
-    if (
-      previousHandleSnapshot.exists &&
-      previousHandleSnapshot.data()?.productId !== parsed.productId
-    ) {
-      throw new HttpsError(
-        "failed-precondition",
-        "The existing product handle reservation is inconsistent.",
-      );
-    }
-
-    const merged = {
-      ...(existing ?? {}),
-      ...parsed.fields,
-      images: [
-        ...new Set([
-          ...(Array.isArray(existing?.images) ? existing.images : []),
-          ...parsed.fields.images,
-        ]),
-      ],
-      createdAt: existing?.createdAt ?? createdAt,
-      collectionHandles:
-        parsed.fields.collectionHandles ?? existing?.collectionHandles ?? [],
-      ...(parsed.fields.seo === undefined && existing?.seo !== undefined
-        ? { seo: existing.seo }
-        : {}),
-    };
-    if (parsed.clearsCompareAt) delete merged.compareAtFils;
-
-    const product = validateStoredProduct(merged, parsed.productId);
-
-    if (
-      previousHandleRef !== undefined &&
-      previousHandleRef.path !== nextHandleRef.path &&
-      previousHandleSnapshot.exists
-    ) {
-      transaction.delete(previousHandleRef);
-    }
-    transaction.set(productRef, product);
-    transaction.set(nextHandleRef, {
-      productId: parsed.productId,
-      handle: product.handle,
-    });
-  });
-
-  return { productId: parsed.productId };
+  }
+  throw new HttpsError("aborted", "Catalog kept changing; retry saving the product.");
 }
 
 export async function deleteProductRecord(value: unknown) {
@@ -370,27 +380,73 @@ export async function deleteProductRecord(value: unknown) {
   if (!/^[A-Za-z0-9_-]+$/.test(productId)) invalid("Product ID is invalid.");
 
   const productRef = db.collection("products").doc(productId);
-  await db.runTransaction(async (transaction) => {
-    const productSnapshot = await transaction.get(productRef);
-    if (!productSnapshot.exists) {
-      throw new HttpsError("not-found", "Product was not found.");
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const context = await loadCatalogContext();
+    const affectedCollections = Array.from(context.collections.values()).filter(
+      (collection) =>
+        collection.kind === "manual" && collection.productIds.includes(productId),
+    );
+    try {
+      await db.runTransaction(async (transaction) => {
+        await assertCatalogGeneration(transaction, context.generation);
+        const productSnapshot = await transaction.get(productRef);
+        if (!productSnapshot.exists) {
+          throw new HttpsError("not-found", "Product was not found.");
+        }
+
+        const product = productSnapshot.data();
+        collectionHandlesForProduct(productId, context, product?.collectionHandles);
+        const handle = requireString(product?.handle, "Stored handle", 120);
+        if (!slugPattern.test(handle)) invalid("Stored handle is invalid.");
+        const handleRef = db.collection("productHandles").doc(handle);
+        const [handleSnapshot, collectionSnapshots] = await Promise.all([
+          transaction.get(handleRef),
+          Promise.all(
+            affectedCollections.map((collection) =>
+              transaction.get(db.collection("collections").doc(collection.handle)),
+            ),
+          ),
+        ]);
+        if (handleSnapshot.exists && handleSnapshot.data()?.productId !== productId) {
+          throw new HttpsError(
+            "failed-precondition",
+            "The product handle reservation is inconsistent.",
+          );
+        }
+
+        const now = Date.now();
+        transaction.delete(productRef);
+        if (handleSnapshot.exists) transaction.delete(handleRef);
+        collectionSnapshots.forEach((snapshot) => {
+          if (!snapshot.exists) {
+            throw new HttpsError(
+              "failed-precondition",
+              "A manual collection disappeared during product deletion.",
+            );
+          }
+          const data = snapshot.data();
+          const productIds = data?.productIds;
+          if (!Array.isArray(productIds) || !productIds.includes(productId)) {
+            throw new HttpsError(
+              "failed-precondition",
+              "Manual collection membership is inconsistent.",
+            );
+          }
+          transaction.update(snapshot.ref, {
+            productIds: productIds.filter((id) => id !== productId),
+            updatedAt: now,
+          });
+        });
+        transaction.set(db.doc("catalogMetadata/collectionGeneration"), {
+          generation: context.generation + 1,
+          updatedAt: now,
+        });
+      });
+      await recomputeAllProductCollectionHandles();
+      return { productId };
+    } catch (error) {
+      if (!(error instanceof HttpsError) || error.code !== "aborted") throw error;
     }
-
-    const product = productSnapshot.data();
-    const handle = requireString(product?.handle, "Stored handle", 120);
-    if (!slugPattern.test(handle)) invalid("Stored handle is invalid.");
-    const handleRef = db.collection("productHandles").doc(handle);
-    const handleSnapshot = await transaction.get(handleRef);
-    if (handleSnapshot.exists && handleSnapshot.data()?.productId !== productId) {
-      throw new HttpsError(
-        "failed-precondition",
-        "The product handle reservation is inconsistent.",
-      );
-    }
-
-    transaction.delete(productRef);
-    if (handleSnapshot.exists) transaction.delete(handleRef);
-  });
-
-  return { productId };
+  }
+  throw new HttpsError("aborted", "Catalog kept changing; retry deleting the product.");
 }
