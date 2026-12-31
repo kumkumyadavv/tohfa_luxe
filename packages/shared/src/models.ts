@@ -112,6 +112,12 @@ export type OrderTimelineEvent = {
   createdAt: number;
 };
 
+export type OrderPrivateNote = {
+  note: string;
+  authorUid: string;
+  createdAt: number;
+};
+
 export type Order = {
   id: string;
   orderNumber: string;
@@ -121,7 +127,6 @@ export type Order = {
   phone?: string;
   shippingAddress?: Address;
   billingAddress?: Address;
-  note?: string;
   discountCode?: string;
   source: "online" | "draft" | "pos";
   items: OrderItem[];

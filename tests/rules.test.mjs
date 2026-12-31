@@ -14,6 +14,7 @@ import {
   getDocs,
   query,
   setDoc,
+  updateDoc,
   where,
 } from "firebase/firestore";
 import {
@@ -49,6 +50,11 @@ beforeEach(async () => {
 
 after(async () => {
   await testEnv?.cleanup();
+});
+
+test("Firestore rules start with version 2", async () => {
+  const rules = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
+  assert.ok(rules.startsWith("rules_version = '2';"));
 });
 
 function user(uid, role) {
@@ -113,12 +119,33 @@ test("storefront content is public-readable and staff-writable", async () => {
     await assertSucceeds(setDoc(doc(staffDb, path), { title: "Updated" }));
     await assertFails(setDoc(doc(customerDb, path), { title: "Forbidden" }));
   }
+
+  await seedFirestore([
+    ["pages/draft-page", { title: "Draft", status: "draft" }],
+    ["posts/draft-post", { title: "Draft", status: "draft" }],
+    ["pages/published-page", { title: "Published", status: "published" }],
+    ["posts/published-post", { title: "Published", status: "published" }],
+  ]);
+  await assertFails(getDoc(doc(publicDb, "pages/draft-page")));
+  await assertFails(getDoc(doc(publicDb, "posts/draft-post")));
+  await assertSucceeds(getDoc(doc(publicDb, "pages/published-page")));
+  await assertSucceeds(getDoc(doc(publicDb, "posts/published-post")));
+  await assertSucceeds(getDoc(doc(staffDb, "pages/draft-page")));
+  await assertSucceeds(getDoc(doc(staffDb, "posts/draft-post")));
+  await assertSucceeds(
+    getDocs(
+      query(collection(publicDb, "pages"), where("status", "==", "published")),
+    ),
+  );
+  await assertFails(getDocs(collection(publicDb, "pages")));
 });
 
 test("orders are readable only by the owning customer or staff and never client-writable", async () => {
   await seedFirestore([
     ["orders/order-a", { customerUid: "customer-a" }],
     ["orders/order-b", { customerUid: "customer-b" }],
+    ["orders/order-a/private/note-a", { note: "Internal note" }],
+    ["orders/order-b/private/note-b", { note: "Another internal note" }],
   ]);
 
   const ownerDb = user("customer-a", "customer").firestore();
@@ -135,7 +162,24 @@ test("orders are readable only by the owning customer or staff and never client-
   await assertSucceeds(getDoc(doc(staffDb, "orders/order-b")));
   await assertFails(setDoc(doc(ownerDb, "orders/order-a"), { customerUid: "customer-a" }));
   await assertFails(setDoc(doc(staffDb, "orders/new"), { customerUid: "customer-a" }));
+  await assertFails(
+    updateDoc(doc(staffDb, "orders/order-a"), { customerUid: "customer-a" }),
+  );
+  await assertFails(deleteDoc(doc(staffDb, "orders/order-a")));
   await assertFails(getDoc(doc(otherDb, "orders/order-a")));
+  await assertFails(getDoc(doc(ownerDb, "orders/order-a/private/note-a")));
+  await assertFails(getDoc(doc(otherDb, "orders/order-b/private/note-b")));
+  await assertSucceeds(getDoc(doc(staffDb, "orders/order-a/private/note-a")));
+  await assertSucceeds(
+    setDoc(doc(staffDb, "orders/order-a/private/note-new"), {
+      note: "Staff-only note",
+    }),
+  );
+  await assertFails(
+    setDoc(doc(ownerDb, "orders/order-a/private/customer-note"), {
+      note: "Client write",
+    }),
+  );
 });
 
 test("customers can read only their own profile; staff can read and write", async () => {
@@ -174,6 +218,7 @@ test("restricted operational data is staff-readable and admin-writable only", as
     await assertSucceeds(getDoc(doc(staffDb, path)));
     await assertFails(getDoc(doc(customerDb, path)));
     await assertFails(setDoc(doc(staffDb, path), { marker: false }));
+    await assertFails(setDoc(doc(customerDb, path), { marker: false }));
     await assertSucceeds(setDoc(doc(adminDb, path), { marker: false }));
   }
 });

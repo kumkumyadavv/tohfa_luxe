@@ -21,6 +21,18 @@ service cloud.firestore {
       return hasRole('admin');
     }
 
+    function isPublicContent(collectionName) {
+      return collectionName in [
+        'collections',
+        'menus',
+        'redirects',
+        'shippingRates'
+      ] || (
+        collectionName in ['pages', 'posts']
+        && resource.data.status == 'published'
+      );
+    }
+
     // Public catalog access is limited to active products.
     match /products/{productId} {
       allow read: if isStaff() || resource.data.status == 'active';
@@ -29,14 +41,7 @@ service cloud.firestore {
 
     // Published storefront content is public; only staff can manage it.
     match /{collectionName}/{documentId} {
-      allow read: if collectionName in [
-        'collections',
-        'menus',
-        'pages',
-        'posts',
-        'redirects',
-        'shippingRates'
-      ];
+      allow read: if isStaff() || isPublicContent(collectionName);
       allow write: if collectionName in [
         'collections',
         'menus',
@@ -52,6 +57,10 @@ service cloud.firestore {
       allow read: if isStaff()
         || (isAuthenticated() && resource.data.customerUid == request.auth.uid);
       allow write: if false;
+
+      match /private/{documentId} {
+        allow read, write: if isStaff();
+      }
     }
 
     // Customer profiles contain PII and are readable only by their owner or staff.

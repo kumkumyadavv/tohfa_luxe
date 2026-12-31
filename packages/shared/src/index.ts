@@ -17,6 +17,7 @@ export type {
   OrderItem,
   OrderPaymentStatus,
   OrderPersonalization,
+  OrderPrivateNote,
   OrderTimelineEvent,
   PaymentRecord,
   ShippingRate,
